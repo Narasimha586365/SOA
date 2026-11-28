@@ -500,10 +500,24 @@ if ($failed.Count -eq 0) {
 # ---------------------------------------------------------------------------
 #  7. React / Vite frontend
 # ---------------------------------------------------------------------------
+function Test-FrontendReady {
+    try {
+        $response = Invoke-WebRequest -Uri "http://localhost:$frontendPort/" `
+            -UseBasicParsing -TimeoutSec 2 -ErrorAction Stop
+        return ([int]$response.StatusCode -eq 200 -and $response.Content -match '<div id="root"')
+    } catch {
+        return $false
+    }
+}
+
 function Start-Frontend {
-    if (Test-PortOpen $frontendPort) {
+    if (Test-FrontendReady) {
         Write-Host ("Already listening on port {0}; skipping frontend to avoid a duplicate process." -f $frontendPort) -ForegroundColor Yellow
         return $true
+    }
+    if (Test-PortOpen $frontendPort) {
+        Write-Host ("  [FAILED] port {0} is occupied but is not serving the DemandBite frontend." -f $frontendPort) -ForegroundColor Red
+        return $false
     }
     if (-not (Test-Path $frontend)) {
         Write-Host '  [FAILED] the folder FRONTEND was not found.' -ForegroundColor Red
@@ -533,10 +547,22 @@ function Start-Frontend {
     $errLog = Join-Path $logDir 'frontend.error.log'
     Remove-Item $outLog, $errLog -Force -ErrorAction SilentlyContinue
 
-    # Start-Process keeps the dev server in its own window-less process, so the backend
-    # startup above is never blocked and the frontend keeps running after this script ends.
-    $process = Start-Process -FilePath $npm -ArgumentList 'run', 'dev' -WorkingDirectory $frontend `
-        -WindowStyle Hidden -PassThru -RedirectStandardOutput $outLog -RedirectStandardError $errLog
+    # Vite otherwise treats the inherited console input as an interactive TTY. When this
+    # detached child loses that input, Vite can throw an unhandled stdin EPIPE after printing
+    # its "ready" banner and exit before the port check succeeds. CI=true disables those
+    # terminal shortcuts and stdin-close handling for this child only.
+    $previousCi = $env:CI
+    $env:CI = 'true'
+    try {
+        $process = Start-Process -FilePath $npm -ArgumentList 'run', 'dev' -WorkingDirectory $frontend `
+            -WindowStyle Hidden -PassThru -RedirectStandardOutput $outLog -RedirectStandardError $errLog
+    } finally {
+        if ($null -eq $previousCi) {
+            Remove-Item Env:CI -ErrorAction SilentlyContinue
+        } else {
+            $env:CI = $previousCi
+        }
+    }
 
     $Pids['frontend'] = $process.Id
 
@@ -549,7 +575,7 @@ function Start-Frontend {
             Show-LogTail 'frontend'
             return $false
         }
-        if (Test-PortOpen $frontendPort) {
+        if (Test-FrontendReady) {
             # The frontend URL is already in the startup header - one clean line here.
             Write-Host 'Started Frontend' -ForegroundColor Green
             return $true
