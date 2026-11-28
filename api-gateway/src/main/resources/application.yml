@@ -1,0 +1,88 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: API-GATEWAY
+  cloud:
+    gateway:
+      # Show the resolved route in the logs (useful while explaining the demo).
+      httpclient:
+        connect-timeout: 5000
+        response-timeout: 15s
+      routes:
+        # ---------------- AUTH SERVICE (register / login / profile) ----------------
+        - id: auth-service
+          uri: lb://AUTH-SERVICE
+          predicates:
+            - Path=/api/auth/**
+
+        # ---------------- RESTAURANT SERVICE (restaurants + menus) ----------------
+        - id: restaurant-service
+          uri: lb://RESTAURANT-SERVICE
+          predicates:
+            - Path=/api/restaurants/**
+
+        # ---------------- ORDER SERVICE (placing + tracking orders) ----------------
+        - id: order-service
+          uri: lb://ORDER-SERVICE
+          predicates:
+            - Path=/api/orders/**
+
+        # ---------------- PAYMENT SERVICE (mock payment processor) ----------------
+        - id: payment-service
+          uri: lb://PAYMENT-SERVICE
+          predicates:
+            - Path=/api/payments/**
+
+      # CORS so the React dev server (Vite, port 5173) can call the gateway directly.
+      globalcors:
+        add-to-simple-url-handler-mapping: true
+        cors-configurations:
+          '[/**]':
+            allowedOriginPatterns:
+              - "http://localhost:*"
+              - "http://127.0.0.1:*"
+            allowedMethods:
+              - GET
+              - POST
+              - PUT
+              - PATCH
+              - DELETE
+              - OPTIONS
+            allowedHeaders: "*"
+            exposedHeaders:
+              - Authorization
+            allowCredentials: true
+            maxAge: 3600
+
+eureka:
+  client:
+    service-url:
+      defaultZone: http://localhost:8761/eureka/
+  instance:
+    prefer-ip-address: false
+    instance-id: ${spring.application.name}:${server.port}
+    lease-renewal-interval-in-seconds: 10
+    lease-expiration-duration-in-seconds: 30
+
+# Shared JWT settings - the gateway only verifies tokens, AUTH-SERVICE creates them.
+quickbite:
+  jwt:
+    secret: quickbite-dev-secret-key-please-change-in-production-2026
+    expiration-ms: 86400000
+    issuer: quickbite-auth-service
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,gateway,routes
+  endpoint:
+    health:
+      show-details: always
+
+logging:
+  level:
+    org.springframework.cloud.gateway: INFO
+    com.quickbite.gateway: INFO

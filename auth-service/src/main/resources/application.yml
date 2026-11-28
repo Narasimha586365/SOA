@@ -1,0 +1,70 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: AUTH-SERVICE
+
+  # File based H2 database so registered users survive a restart.
+  # Reset the demo database by deleting the folder: auth-service/data
+  datasource:
+    url: jdbc:h2:file:./data/quickbite-auth;DB_CLOSE_ON_EXIT=FALSE
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+    properties:
+      hibernate:
+        format_sql: false
+    show-sql: false
+
+  h2:
+    console:
+      enabled: true
+      path: /h2-console
+
+  jackson:
+    default-property-inclusion: non_null
+    serialization:
+      write-dates-as-timestamps: false
+
+eureka:
+  client:
+    service-url:
+      defaultZone: http://localhost:8761/eureka/
+  instance:
+    prefer-ip-address: false
+    instance-id: ${spring.application.name}:${server.port}
+    lease-renewal-interval-in-seconds: 10
+    lease-expiration-duration-in-seconds: 30
+
+# Shared JWT configuration - must match API-GATEWAY and the protected services.
+quickbite:
+  jwt:
+    secret: quickbite-dev-secret-key-please-change-in-production-2026
+    expiration-ms: 86400000
+    issuer: quickbite-auth-service
+  bootstrap:
+    admin:
+      enabled: ${QUICKBITE_ADMIN_BOOTSTRAP_ENABLED:false}
+      email: ${QUICKBITE_ADMIN_EMAIL:}
+      password: ${QUICKBITE_ADMIN_PASSWORD:}
+
+# Demo accounts created on first start (development convenience only).
+quickbite.demo-data:
+  enabled: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+logging:
+  level:
+    com.quickbite.auth: INFO
+    org.hibernate.SQL: WARN
