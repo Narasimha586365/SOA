@@ -1,12 +1,122 @@
 # DemandBite Review 2: CRUD, JWT, and Load Balancing
 
-This guide uses the existing DemandBite services. It does not require changing Java code, YAML, or the existing startup script.
+This guide uses the existing DemandBite services running in **PostgreSQL mode** (default). Both Restaurant Service instances (8082 and 8085) connect to the same `quickbite_restaurant` PostgreSQL database, so CRUD operations and reads are consistent across both instances.
 
-## Important database behavior
+## 1. Start the services
 
-Restaurant Service defaults to port 8082 and `jdbc:h2:file:./data/quickbite-restaurant`. A second JVM started with that same URL and working directory tries to open the same H2 file and can fail with a file-lock error. Keep the original instance on 8082. Start the Review 2 instance on 8085 with the in-memory database override below. Its data is temporary and isolated; it cannot damage or modify the existing restaurant database.
+From a PowerShell window at the project root:
 
-Because the instances do not share a database, send the CRUD sequence directly to port 8082 while 8085 is running. For the load-balancing demonstration, send read-only menu GETs through the gateway after adding a marker only to 8085. A load-balanced write followed by a read or update may land on the other database. A shared database is needed for consistent multi-instance writes; that is outside this isolated demo setup.
+```powershell
+Set-Location 'D:\SOA'
+powershell -ExecutionPolicy Bypass -File .\start-all.ps1 -DatabaseMode Postgres
+```
+
+This starts Eureka, Auth, Restaurant (8082 + 8085), Order, Payment, API Gateway, and the React frontend. Both restaurant instances share the same PostgreSQL database — writes on either instance are immediately visible on the other.
+
+## 2. Confirm Eureka and gateway discovery
+
+```http
+GET http://localhost:8761/eureka/apps
+Accept: application/json
+```
+
+Expected: `RESTAURANT-SERVICE` entry with two instances `UP` at ports 8082 and 8085. The gateway route `lb://RESTAURANT-SERVICE` load-balances across both.
+
+## 3. Obtain a JWT
+
+```http
+POST http://localhost:8080/api/auth/login
+Content-Type: application/json
+
+{"email": "demo@demandbite.com", "password": "Demo@123"}
+```
+
+Expected: **200 OK** with a `token` field. Use `Authorization: Bearer {{token}}` for all protected requests.
+
+| Request | Expected |
+|---|---:|
+| `GET /api/restaurants` — no token | 401 Unauthorized |
+| `GET /api/restaurants` — invalid token | 401 Unauthorized |
+| `GET /api/restaurants` — valid token | 200 OK |
+
+## 4. Menu-item CRUD (through the gateway)
+
+All CRUD requests go through the gateway (`http://localhost:8080`). Because both instances share PostgreSQL, writes are visible regardless of which instance handles the request.
+
+### Create
+
+```http
+POST http://localhost:8080/api/restaurants/1/menu
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"name": "Review 2 Test Item", "description": "Temporary CRUD test", "category": "STARTER", "price": 275.00, "vegetarian": false, "available": true}
+```
+
+Expected: **201 Created**. Save the returned `id` as `menuItemId`.
+
+### Read
+
+```http
+GET http://localhost:8080/api/restaurants/1/menu
+Authorization: Bearer {{token}}
+```
+
+Expected: **200 OK** — array contains the new item.
+
+### Update
+
+```http
+PUT http://localhost:8080/api/restaurants/1/menu/{{menuItemId}}
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"name": "Review 2 Test Item Updated", "description": "Updated", "category": "STARTER", "price": 299.00, "vegetarian": false, "available": true}
+```
+
+Expected: **200 OK** with updated name and price.
+
+### Delete
+
+```http
+DELETE http://localhost:8080/api/restaurants/1/menu/{{menuItemId}}
+Authorization: Bearer {{token}}
+```
+
+Expected: **204 No Content**. Subsequent GET confirms item is absent.
+
+## 5. Load balancing demonstration
+
+Because both instances share PostgreSQL, any write through the gateway is visible on both. To demonstrate load balancing:
+
+1. Create a menu item through the gateway (POST as above).
+2. Send `GET http://localhost:8080/api/restaurants/1/menu` 10–12 times.
+3. Check the `X-Instance-Id` response header or the Eureka dashboard — requests are distributed across 8082 and 8085.
+4. Both instances return the same data (shared PostgreSQL).
+5. Delete the test item when done.
+
+## 6. Verification results
+
+```
+powershell -ExecutionPolicy Bypass -File .\verify.ps1
+=== Result: 15 passed, 0 failed ===
+```
+
+- JWT: login 200, no-token 401, invalid-token 401, valid-token 200 ✓
+- CRUD: POST 201, GET 200 (item present), PUT 200 (updated), DELETE 204, GET 200 (item absent) ✓
+- Eureka: both RESTAURANT-SERVICE instances UP at 8082 and 8085 ✓
+- Load balancing: gateway distributes requests across both instances ✓
+- Order → Payment via Feign/Eureka: ORD-10013 PAID, PAY-10011 SUCCESS ✓
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---------|-----|
+| 401 on all requests | Re-login and copy the full token |
+| 503 from gateway | Service not registered in Eureka yet — wait 30 s |
+| 500 on menu endpoint | Check restaurant-service.log for enum/schema errors |
+| Port already in use | Run `.\stop-all.ps1` then `.\start-all.ps1 -DatabaseMode Postgres` |
+| H2 rollback needed | Run `.\start-all.ps1 -DatabaseMode H2` — H2 databases in `data/` are preserved |
 
 ## 1. Start the services
 

@@ -43,7 +43,7 @@ open a menu, place an order, pay through the (mock) payment service and track th
 | `eureka-server` | `EUREKA-SERVER` | 8761 | Service registry and dashboard |
 | `api-gateway` | `API-GATEWAY` | 8080 | Single entry point, routing, JWT validation at the edge, CORS |
 | `auth-service` | `AUTH-SERVICE` | 8081 | Register, login, BCrypt hashing, JWT issuing, user profile |
-| `restaurant-service` | `RESTAURANT-SERVICE` | 8082 | Restaurants + menus (listing, search, menu CRUD) |
+| `restaurant-service` | `restaurant-service` | `RESTAURANT-SERVICE` | 8082 + 8085 | Restaurants + menus (listing, search, menu CRUD) — two load-balanced instances |
 | `order-service` | `ORDER-SERVICE` | 8083 | Place orders, order status machine, calls payment + restaurant |
 | `payment-service` | `PAYMENT-SERVICE` | 8084 | Development mock payment processor + payment records |
 | `FRONTEND` | - | 5173 | React UI (home, restaurants, cart, checkout, orders, profile) |
@@ -218,9 +218,11 @@ Open PowerShell **in `D:\SOA`** and run these two commands.
 # 1) build all six backend services (first time, or after code changes)
 powershell -ExecutionPolicy Bypass -File .\build-all.ps1
 
-# 2) start the complete system: Eureka + Auth + Restaurant + Order + Payment
-#    + API Gateway + the React/Vite frontend
-powershell -ExecutionPolicy Bypass -File .\start-all.ps1
+# 2a) start with PostgreSQL (default, recommended)
+powershell -ExecutionPolicy Bypass -File .\start-all.ps1 -DatabaseMode Postgres
+
+# 2b) start with H2 file databases (fallback / rollback mode)
+powershell -ExecutionPolicy Bypass -File .\start-all.ps1 -DatabaseMode H2
 ```
 
 `start-all.ps1` starts everything **including the frontend**, in the correct order, so no second
@@ -370,7 +372,12 @@ The frontend reads the gateway URL from `.env` (`VITE_API_BASE_URL=http://localh
 | Email | Password | Role |
 |-------|----------|------|
 | `demo@demandbite.com` | `Demo@123` | USER |
-| `admin@demandbite.com` | `Admin@123` | ADMIN |
+
+  The `admin@demandbite.com` account is **not** seeded automatically. Create an admin account
+  once using the `AdminBootstrapRunner` (set `QUICKBITE_ADMIN_BOOTSTRAP_ENABLED=true`,
+  `QUICKBITE_ADMIN_EMAIL`, and `QUICKBITE_ADMIN_PASSWORD` environment variables for one startup,
+  then disable again). Alternatively promote an existing user via
+  `PUT /api/auth/admin/users/{id}/role` with an existing ADMIN JWT.
 
 * Sample restaurants created automatically by the restaurant service:
   **DemandBite Biryani House** (Hyderabad), **Pizza Corner** (Bengaluru),
@@ -572,7 +579,7 @@ order it places is charged on the first attempt):
 powershell -ExecutionPolicy Bypass -File .\verify.ps1
 ```
 
-Verified on this machine - **15 passed, 0 failed**:
+Verified on this machine (PostgreSQL mode) - **15 passed, 0 failed**:
 
 ```
 === DemandBite verification ===
@@ -584,10 +591,10 @@ Gateway: http://localhost:8080
   [PASS] Invalid email rejected - expected 400, got 400
   [PASS] POST /api/auth/login returns a JWT - token: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJyZXZpZXc...
   [PASS] GET /api/restaurants WITHOUT JWT - expected 401, got 401
-  [PASS] GET /api/restaurants WITH JWT - expected 200, got 200 (first restaurant: DemandBite Biryani House)
+  [PASS] GET /api/restaurants WITH JWT - expected 200, got 200 (first restaurant: Spice Garden)
   [PASS] GET /api/restaurants/1/menu - expected 200, got 200
   [PASS] GET /api/auth/me (JWT identity) - expected 200, got 200
-  [PASS] POST /api/orders (order -> payment via Eureka) - order ORD-10001 | status PAID | paymentId PAY-10001 | total 410
+  [PASS] POST /api/orders (order -> payment via Eureka) - order ORD-10013 | status PAID | paymentId PAY-10011 | total 410
   [PASS] GET /api/payments/{paymentId} - expected 200, got 200
   [PASS] GET /api/orders/user/{userId} - expected 200, got 200
   [PASS] Frontend dev server (http://localhost:5173) - expected the Vite dev server to serve the React index page
@@ -611,6 +618,7 @@ Rubric material: **`REVIEW_1.md`**.
 | Both `GET /api/restaurants` calls fail | Check the API Gateway is up (`logs\api-gateway.log`) and that the whole stack is running (six `java` processes). |
 | `401` on every protected call | No token or an expired token. Login again and copy the whole token. |
 | `500` on `/api/auth/login` | Stale H2 schema. Stop the services, delete `auth-service\data`, restart. |
+| Service fails to start in Postgres mode with `SchemaManagementException` | The PostgreSQL schema is out of date. Run the migration SQL in `backups/postgres-schema/` against the relevant database, then restart. |
 | `Port 8080 already in use` | Run `.\stop-all.ps1`, then `.\start-all.ps1`. |
 | Frontend shows "Cannot reach DemandBite right now" | The backend is not reachable - check `logs\api-gateway.log` and that the whole stack is running. |
 | Eureka shows a service as `DOWN` | That instance crashed; read its log file and restart it. |
